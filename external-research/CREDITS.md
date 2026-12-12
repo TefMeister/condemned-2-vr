@@ -42,3 +42,11 @@ are not, or you are a rights holder who wants something corrected or removed, op
 - **ReXGlue** SDK developers, runtime and virtual file system source — https://github.com/rexglue/rexglue-sdk
 - **TheFreeMike**, F.E.A.R. VR Mod (README, controls guide, history, release notes) — https://github.com/thefreemike31/fear-vr
 - **vr.org**, F.E.A.R. VR mod article (2026-11-10) — https://vr.org/articles/fear-vr-mod-thefreemike-free-pc-vr-slow-motion-wrist-2026
+
+## Sources (2026-12-12)
+
+- **linkazoid91** and the Condemned VR contributors, condemned-vr (README, M5 melee design, current-state notes) — https://github.com/linkazoid91/condemned-vr
+- **DR-89** and the F.E.A.R. VR contributors, fear-vr (the MIT base of condemned-vr) — https://github.com/DR-89/fear-vr
+- **TheFreeMike**, F.E.A.R. VR (controls guide, history, release notes v1.8.5 to v1.9.1) — https://github.com/thefreemike31/fear-vr
+- **psxrestore** and the Condemned2Recomp contributors, release 0.6.1 — https://github.com/psxrestore/Condemned2Recomp
+- **ReXGlue** SDK developers, releases v0.12.0 to v0.14.0 — https://github.com/rexglue/rexglue-sdk
