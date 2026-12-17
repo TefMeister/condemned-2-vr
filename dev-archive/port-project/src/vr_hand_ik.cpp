@@ -32,6 +32,7 @@ extern "C" {
 }
 
 #include <atomic>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -49,6 +50,7 @@ DECLARE_REX_FUNC(sub_82396B90);   // chain update (blend in / hold / auto-releas
 DECLARE_REX_FUNC(sub_822E3A38);   // character client object -> its model object
 DECLARE_REX_FUNC(sub_826A5F78);   // (models database, name) -> an IKChain record
 
+namespace c2evp { void Start(); }
 void C2HandsOnFlip(PPCContext& ctx, uint8_t* base);
 void C2HandsNoteCamera(float px, float py, float pz, float qx, float qy, float qz, float qw);
 
@@ -102,6 +104,13 @@ int32_t g_on = 0;
 int32_t g_rot = 0;                  // 1 = the controller's rotation goes to the chain too
 float g_scale = 1.0f;               // on top of the world units per metre
 uint32_t g_ours[2] = {0, 0};        // left, right chain addresses (0 = not set up)
+// 2026-12-17 (C2-005, two-handed guns): a long gun's own animation key "IK ON LeftArm Weapon IK_Attach" wants the
+// left arm on the gun's grip point. Then our LeftArm slot is handed to the game (g_game_left = that chain): the left
+// hand rides on the gun the right controller holds. LG (the left grip) held = the left hand lets go and follows its
+// controller again (Ashes / Hard Reset hand rules). hands.two = 0 keeps the old way (the left hand always ours).
+uint32_t g_game_left = 0;
+int32_t g_two = 1;
+uint32_t g_two_keys = 0, g_lg_frees = 0;
 uint32_t g_setups = 0, g_fed[2] = {0, 0}, g_unfed[2] = {0, 0};
 struct Cam { float p[3] = {}; c2vr::Quat q{0, 0, 0, 1}; uint32_t serial = 0; };
 std::mutex g_cam_mu;
@@ -184,6 +193,136 @@ void CmdGcall(int argc, const char** argv, bridge_reply* r, void*) {
   bridge_reply_line(r, "r3=%08X f1=%g", r3, f1);
 }
 
+// 2026-12-17 (C2-004, weapons by command; the reader's find, proven live the same day with flashlightintensity): the
+// game's own script command manager runs any level-script line, e.g. "msg Player (ACQUIREWEAPON Shotgun_Pump)".
+// CCommandMgr::Process = sub_82505190(this = *(0x8294F65C), text, sender 0, activator 0, flag 0); on the game's thread.
+constexpr uint32_t kCommandMgrPtr = 0x8294F65Cu;
+constexpr uint32_t kCommandProcessFn = 0x82505190u;
+bool RunGameCommand(const char* text, uint32_t* r3_out) {   // frame-end jobs only (t_ctx set)
+  if (t_ctx == nullptr || t_base == nullptr || Scratch() == 0) return false;
+  uint8_t* base = t_base;
+  const size_t n = std::strlen(text);
+  if (n >= kStringRoom) return false;
+  const uint32_t mgr = REX_LOAD_U32(kCommandMgrPtr);
+  if (mgr == 0u) return false;
+  const uint32_t at = Scratch() + kScratchBytes - kStringRoom;
+  std::memcpy(base + at, text, n + 1);
+  PPCContext& ctx = *t_ctx;
+  const PPCContext saved = ctx;
+  ctx.r3.u64 = mgr; ctx.r4.u64 = at; ctx.r5.u64 = 0; ctx.r6.u64 = 0; ctx.r7.u64 = 0;
+  ctx.r1.u64 = saved.r1.u64 - 1024u;
+  ctx.lr = 0;
+  REX_CALL_INDIRECT_FUNC(kCommandProcessFn);
+  if (r3_out) *r3_out = ctx.r3.u32;
+  ctx = saved;
+  REXLOG_INFO("[C2CMD] {}", text);
+  return true;
+}
+
+// gcmd <text>: one level-script line through the game's command manager
+void CmdGcmd(int argc, const char** argv, bridge_reply* r, void*) {
+  std::string line;
+  for (int i = 1; i < argc; ++i) { if (i > 1) line += ' '; line += argv[i]; }
+  uint32_t r3 = 0;
+  if (line.empty() || !RunGameCommand(line.c_str(), &r3)) { bridge_reply_err(r, "gcmd <script line> (in a level)"); return; }
+  bridge_reply_line(r, "r3=%08X %s", r3, line.c_str());
+}
+
+// give <weapon record>: ACQUIREWEAPON + ACQUIREAMMO, as upstream's Weapon Spawner (0.4.0) sends them
+void CmdGive(int argc, const char** argv, bridge_reply* r, void*) {
+  if (argc < 2) { bridge_reply_err(r, "give <weapon record, e.g. Shotgun_Pump>"); return; }
+  // Condemned 2 carries ONE weapon: with the slot full the game refuses a new one silently (seen live 2026-12-17), so
+  // the slot is emptied first ("give <weapon> keep" skips that).
+  const bool keep = argc > 2 && std::strcmp(argv[2], "keep") == 0;
+  char a[160], b[160];
+  std::snprintf(a, sizeof(a), "msg Player (ACQUIREWEAPON %s)", argv[1]);
+  std::snprintf(b, sizeof(b), "msg Player (ACQUIREAMMO %s)", argv[1]);
+  uint32_t r0 = 0, r1 = 0, r2 = 0;
+  if ((!keep && !RunGameCommand("msg Player (RESETINVENTORY)", &r0)) || !RunGameCommand(a, &r1) || !RunGameCommand(b, &r2)) {
+    bridge_reply_err(r, "not in a level");
+    return;
+  }
+  bridge_reply_line(r, "gave %s (r3 %08X %08X)%s", argv[1], r1, r2, keep ? "" : " after emptying the slot");
+}
+
+// 2026-12-17 (C2-008, more enemies; the reader's find): sub_824D9198 = SpawnObjectTemplate(r4 template name, r5 new
+// object name, r6 &pos (3 floats, cm), r7 &rot (quaternion), r8 0): a copy of a TEMPLATE object the level placed (an AI
+// with all its properties) at a point. Returns the new object (0 = no such template in this level).
+constexpr uint32_t kSpawnTemplateFn = 0x824D9198u;
+int g_spawned = 0;
+void CmdSpawn(int argc, const char** argv, bridge_reply* r, void*) {
+  if (argc < 2 || t_ctx == nullptr || t_base == nullptr || Scratch() == 0) { bridge_reply_err(r, "spawn <template> [distance cm, default 250] (in a level)"); return; }
+  uint8_t* base = t_base;
+  const float dist = argc > 2 ? static_cast<float>(std::atof(argv[2])) : 250.0f;
+  Cam cam;
+  { std::lock_guard<std::mutex> lk(g_cam_mu); cam = g_cam; }
+  if (cam.serial == 0) { bridge_reply_err(r, "no camera seen yet"); return; }
+  // the camera's forward (LithTech +Z) laid flat, so the new one stands on the player's floor height
+  const c2vr::Vec3 f = c2vr::Rotate(cam.q, {0.0f, 0.0f, 1.0f});
+  const float fl = std::sqrt(f.x * f.x + f.z * f.z);
+  const float fx = fl > 1e-3f ? f.x / fl : 0.0f, fz = fl > 1e-3f ? f.z / fl : 1.0f;
+  const uint32_t s0 = Scratch(), name = s0, nname = s0 + 64u, pos = s0 + 128u, rot = s0 + 144u;
+  const size_t n = std::strlen(argv[1]);
+  if (n >= 63u) { bridge_reply_err(r, "name too long"); return; }
+  std::memcpy(base + name, argv[1], n + 1);
+  char nn[64];
+  std::snprintf(nn, sizeof(nn), "C2VR_Spawn%02d", ++g_spawned);
+  std::memcpy(base + nname, nn, std::strlen(nn) + 1);
+  StoreF(base, pos, cam.p[0] + fx * dist);
+  StoreF(base, pos + 4u, cam.p[1]);
+  StoreF(base, pos + 8u, cam.p[2] + fz * dist);
+  // facing the player: a turn about up by the angle of -forward
+  const float yaw = std::atan2(-fx, -fz);
+  StoreF(base, rot, 0.0f); StoreF(base, rot + 4u, std::sin(yaw * 0.5f)); StoreF(base, rot + 8u, 0.0f); StoreF(base, rot + 12u, std::cos(yaw * 0.5f));
+  PPCContext& ctx = *t_ctx;
+  const PPCContext saved = ctx;
+  ctx.r3.u64 = 0; ctx.r4.u64 = name; ctx.r5.u64 = nname; ctx.r6.u64 = pos; ctx.r7.u64 = rot; ctx.r8.u64 = 0;
+  ctx.r1.u64 = saved.r1.u64 - 1024u;
+  ctx.lr = 0;
+  REX_CALL_INDIRECT_FUNC(kSpawnTemplateFn);
+  const uint32_t obj = ctx.r3.u32;
+  ctx = saved;
+  REXLOG_INFO("[C2SPAWN] {} as {} at {:.0f} {:.0f} {:.0f}: object {:08X}", argv[1], nn, cam.p[0] + fx * dist, cam.p[1], cam.p[2] + fz * dist, obj);
+  bridge_reply_line(r, "spawn %s as %s: object %08X%s", argv[1], nn, obj, obj ? "" : " (no such template in this level)");
+}
+
+// The loaded world's name, e.g. "worlds\\sp\\mission_01\\m01.wld" (IWorldClientBSP *(0x829281BC), vtable +36; read
+// live 2026-12-17).
+constexpr uint32_t kWorldBspPtr = 0x829281BCu;
+bool WorldName(char* out, size_t room) {
+  if (t_ctx == nullptr || t_base == nullptr || room < 2) return false;
+  uint8_t* base = t_base;
+  const uint32_t obj = REX_LOAD_U32(kWorldBspPtr);
+  if (obj == 0u) return false;
+  const uint32_t vt = REX_LOAD_U32(obj);
+  if (vt < 0x82000000u || vt >= 0x82A00000u) return false;
+  const uint32_t fn = REX_LOAD_U32(vt + 36u);
+  if (fn < 0x82000000u || fn >= 0x82A00000u) return false;
+  PPCContext& ctx = *t_ctx;
+  const PPCContext saved = ctx;
+  ctx.r3.u64 = obj;
+  ctx.r1.u64 = saved.r1.u64 - 1024u;
+  ctx.lr = 0;
+  REX_CALL_INDIRECT_FUNC(fn);
+  const uint32_t at = ctx.r3.u32;
+  ctx = saved;
+  if (at < 0x10000u) return false;
+  size_t i = 0;
+  for (; i + 1 < room; ++i) {
+    const char c = static_cast<char>(base[at + i]);
+    if (c == 0) break;
+    out[i] = c;
+  }
+  out[i] = 0;
+  return i > 0;
+}
+
+void CmdWorld(int, const char**, bridge_reply* r, void*) {
+  char w[128];
+  if (!WorldName(w, sizeof(w))) { bridge_reply_err(r, "no world"); return; }
+  bridge_reply_line(r, "%s", w);
+}
+
 void CmdIk(int, const char**, bridge_reply* r, void*) {
   uint8_t* base = t_base;
   std::lock_guard<std::mutex> lk(g_mu);
@@ -204,6 +343,10 @@ void StartBridge() {
   if (!EnvOn("C2_BRIDGE", false)) return;
   bridge_set_api("d3d12 (ReXGlue xenos, Xbox 360 recompilation)");
   bridge_allow_mem(1);
+  bridge_var("hands.two", BRIDGE_I32, &g_two, 1, "1 = a two-handed gun's own grip key takes the left hand onto the gun (LG held lets go); 0 = left hand always on its controller");
+  bridge_var("hands.two_keys", BRIDGE_U32, &g_two_keys, 0, "times the left arm was handed to a gun's grip");
+  bridge_var("hands.game_left", BRIDGE_U32, &g_game_left, 0, "the left chain the game holds on a gun now (0 = none)");
+  bridge_var("hands.lg_frees", BRIDGE_U32, &g_lg_frees, 0, "solves where LG held the left hand on its controller");
   bridge_var("ik.force", BRIDGE_I32, &g_force, 1, "1 = every solved IK chain reaches for ik.tx / ik.ty / ik.tz (world units)");
   bridge_var("ik.tx", BRIDGE_F32, &g_target[0], 1, "forced IK target, world x");
   bridge_var("ik.ty", BRIDGE_F32, &g_target[1], 1, "forced IK target, world y");
@@ -217,8 +360,13 @@ void StartBridge() {
   bridge_cmd("gcall", CmdGcall, nullptr, BRIDGE_CMD_ON_FRAME, "call a game function at frame end: gcall <fn hex> [r3..r8 hex]");
   bridge_cmd("gstr", CmdGstr, nullptr, BRIDGE_CMD_ON_FRAME, "put a text into guest memory, answers its address: gstr <text>");
   bridge_cmd("gbuf", CmdGbuf, nullptr, BRIDGE_CMD_ON_FRAME, "a zeroed guest scratch block (out-parameters), answers its address");
+  bridge_cmd("gcmd", CmdGcmd, nullptr, BRIDGE_CMD_ON_FRAME, "run one level-script line through the game's command manager: gcmd msg Player (candamage 0)");
+  bridge_cmd("give", CmdGive, nullptr, BRIDGE_CMD_ON_FRAME, "give <weapon record>: ACQUIREWEAPON + ACQUIREAMMO (C2-004)");
+  bridge_cmd("spawn", CmdSpawn, nullptr, BRIDGE_CMD_ON_FRAME, "spawn <template> [cm]: a copy of a level's template (an enemy) in front of the player (C2-008)");
+  bridge_cmd("world", CmdWorld, nullptr, BRIDGE_CMD_ON_FRAME, "the loaded world's name");
   bridge_cmd("ik", CmdIk, nullptr, BRIDGE_CMD_ON_FRAME, "the IK chains seen so far");
-  if (bridge_start("condemned-2-vr", "b004-probe")) REXLOG_INFO("[C2IK] bridge up");
+  if (bridge_start("condemned-2-vr", "2026-12-17")) REXLOG_INFO("[C2IK] bridge up");
+  c2evp::Start();   // vr_evp_link.cpp (2026-12-17, C2-003)
 }
 
 std::string GuestWord(uint8_t* base, uint32_t p) {
@@ -252,6 +400,7 @@ void EnsureChains(PPCContext& ctx, uint8_t* base) {
     const uint32_t chain = manager + kManagerChains + kChainBytes * static_cast<uint32_t>(hand);
     const uint32_t model_now = REX_LOAD_U32(chain + kChModel);
     if (g_ours[hand] == chain && model_now != 0) continue;
+    if (hand == 0 && g_game_left == chain && model_now == 0) g_game_left = 0;   // the game let the gun's grip go
     g_ours[hand] = 0;
     if (model_now != 0) continue;   // the game is using this slot itself
     const uint32_t model = Call(sub_822E3A38, ctx, base, character);
@@ -308,6 +457,10 @@ void CmdHands(int, const char**, bridge_reply* r, void*) {
 
 }  // namespace
 
+bool C2RunGameCommand(const char* text, uint32_t* r3_out) { return RunGameCommand(text, r3_out); }
+bool C2WorldName(char* out, size_t room) { return WorldName(out, room); }
+namespace c2wheel { void OnFrame(); }   // vr_wheel.cpp
+
 void C2HandsNoteCamera(float px, float py, float pz, float qx, float qy, float qz, float qw) {
   std::lock_guard<std::mutex> lk(g_cam_mu);
   g_cam.p[0] = px; g_cam.p[1] = py; g_cam.p[2] = pz;
@@ -321,15 +474,26 @@ void C2HandsOnFlip(PPCContext& ctx, uint8_t* base) {
   if (first) { first = false; if (env_on) g_on = 1; }
   if (g_on != 0) EnsureChains(ctx, base);
   StartBridge();
-  if (!bridge_running()) return;
   t_ctx = &ctx;
   t_base = base;
-  bridge_frame_mark();
+  c2wheel::OnFrame();   // 2026-12-17 (C2-006): the weapon picked on the wheel, given on the game's thread
+  if (bridge_running()) bridge_frame_mark();
   t_ctx = nullptr;
 }
 
 REX_HOOK_RAW(sub_82396D30) {
   const uint32_t mgr = ctx.r3.u32, model = ctx.r4.u32, tracker = ctx.r5.u32 & 0xFFu, words = ctx.r6.u32;
+  // C2-005: the gun's "IK ON LeftArm ..." on the player's manager: give the game our LeftArm slot for it
+  if (g_two != 0 && g_ours[0] != 0 && words != 0 && REX_LOAD_U32(words) >= 2u && mgr + kManagerChains == g_ours[0]) {
+    const std::string w0 = GuestWord(base, REX_LOAD_U32(words + 12u + 4u)), w1 = GuestWord(base, REX_LOAD_U32(words + 12u + 8u + 4u));
+    if (w0 == "ON" && w1 == "LeftArm") {
+      const uint32_t chain = g_ours[0];
+      REX_STORE_U32(chain + kChModel, 0u);   // free: the game's key sets the slot up with the gun as its target
+      g_ours[0] = 0;
+      g_game_left = chain;
+      ++g_two_keys;
+    }
+  }
   if (g_lines.fetch_add(1) < 400 && words != 0) {
     const uint32_t n = REX_LOAD_U32(words);
     std::string line;
@@ -354,11 +518,27 @@ REX_HOOK_RAW(sub_823966F8) {
   }
 }
 
+uint32_t C2RawButtons();   // vr_wheel.cpp: the controllers' raw bits as last read
+constexpr uint32_t kLeftGrip = 0x0100u;   // LB in the raw bits = the left grip
+
 REX_HOOK_RAW(sub_82396130) {
   const uint32_t chain = ctx.r4.u32;
   const uint32_t obj = REX_LOAD_U32(chain + kChTargetObj);
   const int mine = OursIndex(chain);
-  const bool force = g_force != 0 && (g_only == 0 || static_cast<uint32_t>(g_only) == chain);
+  bool force = g_force != 0 && (g_only == 0 || static_cast<uint32_t>(g_only) == chain);
+  // C2-005: the game's two-handed left arm, and LG held = the left hand back on its controller
+  if (!force && chain == g_game_left && g_game_left != 0 && (C2RawButtons() & kLeftGrip) != 0u) {
+    float p[3];
+    c2vr::Quat q;
+    if (HandTarget(0, p, &q)) {
+      REX_STORE_U32(chain + kChTargetObj, 0u);
+      for (uint32_t i = 0; i < 3u; ++i) StoreF(base, chain + kChTargetPos + 4u * i, p[i]);
+      ++g_lg_frees;
+      __imp__sub_82396130(ctx, base);
+      REX_STORE_U32(chain + kChTargetObj, obj);
+      return;
+    }
+  }
   if (force) {
     REX_STORE_U32(chain + kChTargetObj, 0u);   // the callback then solves towards +64 as it stands
     for (uint32_t i = 0; i < 3u; ++i) StoreF(base, chain + kChTargetPos + 4u * i, g_target[i]);

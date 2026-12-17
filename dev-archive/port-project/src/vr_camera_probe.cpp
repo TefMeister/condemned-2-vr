@@ -270,6 +270,13 @@ REX_HOOK_RAW(sub_8212BAB0) {
       StoreF(base, xf + 24u, qw);
       turned = true;
       { const float gn = n > 0.0f ? n : 1.0f; C2HandsNoteCamera(px, py, pz, saved[3] / gn, saved[4] / gn, saved[5] / gn, saved[6] / gn); }   // vr_hand_ik.cpp
+      // 2026-12-17 (C2-003): the EVP fly camera moves the drawn picture only, AFTER the hands took their camera
+      if (c2vr::FlyNow()) {
+        const float gn = n > 0.0f ? n : 1.0f;
+        const c2vr::Vec3 f = c2vr::Rotate({saved[3] / gn, saved[4] / gn, saved[5] / gn, saved[6] / gn},
+                                          c2vr::XrToLithVec(c2vr::FlyOffset(c2vr::CurrentPair())));
+        px += f.x * u; py += f.y * u; pz += f.z * u;
+      }
     }
     // right = q * (1,0,0)
     const float rx = 1.0f - 2.0f * (qy * qy + qz * qz);

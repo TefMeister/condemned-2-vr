@@ -12,6 +12,8 @@ call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliar
 if errorlevel 1 ( echo VCVARS FAILED & exit /b 1 )
 set "PATH=C:\Program Files\LLVM\bin;C:\Program Files\CMake\bin;%LOCALAPPDATA%\Microsoft\WinGet\Packages\Ninja-build.Ninja_Microsoft.Winget.Source_8wekyb3d8bbwe;%PATH%"
 cd /d "%GAME%"
+rem 2026-12-17: the compiler was updated since the last build: clear stale precompiled headers first (The Darkness's tool)
+call "%~dp0home_stale_pch.bat" "%GAME%\out\build\win-amd64-release"
 set "TP=%SDK%\thirdparty"
 set "INCS=-I%TP%/imgui -I%TP%/fmt/include -I%TP%/simde -I%TP%/simde/simde -I%TP%/spdlog/include -I%TP%/renderdoc -I%TP%/sdl3/include -I%TP%/dxc/include -I%TP%/tomlplusplus/include"
 if exist out\build\win-amd64-release\build.ninja goto built_cfg

@@ -23,10 +23,19 @@ float UnitsPerMetre();
 struct HandSample {
   Vec3 head_p{0, 0, 0};
   float grip[2][7] = {{0, 0, 0, 0, 0, 0, 1}, {0, 0, 0, 0, 0, 0, 1}};   // left, right: px py pz qx qy qz qw
+  float head_q[4] = {0, 0, 0, 1};   // 2026-12-17: the head's turn (OpenXR axes), for the EVP state file
   uint32_t flags = 0;    // 0x02 left position valid, 0x20 right position valid
   uint32_t serial = 0;   // counts samples; 0 = none yet
 };
 bool LastHands(HandSample* out);
+
+// 2026-12-17 (C2-003, Enhanced VR Presence): the FLY camera. While on, everything that reads the head through LastHands
+// (the hand IK, the EVP state) gets the head as it was when fly went on; only the drawn picture follows the real head:
+// its turn as always, and FlyOffset = the real head's place minus the kept one (metres, OpenXR axes), added by
+// vr_camera_probe.cpp along the game camera's own rows. vr_evp_link.cpp switches it from the app's evp.json.
+void SetFly(bool on);
+bool FlyNow();
+Vec3 FlyOffset(uint32_t pair);
 
 // C2_XR_FOV=1: the headset's own view, both eyes covered, as tangents left, right, up, down (all
 // positive), from SDK patch 09b. False when off, or before the headset has given a sample.

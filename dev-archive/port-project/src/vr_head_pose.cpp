@@ -88,7 +88,12 @@ HandsFn HandSampler() {
 std::mutex g_hands_mu;
 c2vr::HandSample g_hands;
 
+std::atomic<bool> g_fly{false};
+bool g_fly_was = false;
+c2vr::Vec3 g_fly_head{0, 0, 0};
+float g_fly_q[4] = {0, 0, 0, 1};
 struct PairHead {
+  std::atomic<uint32_t> fly_bits[3] = {0, 0, 0};   // the pair's fly offset, metres (float bits)
   std::atomic<uint32_t> pair{UINT32_MAX};
   std::atomic<uint32_t> id{0};
   c2vr::Quat q{0, 0, 0, 1};
@@ -121,6 +126,14 @@ bool HeadForPair(uint32_t pair, Quat* q, Vec3* offset_m) {
         uint32_t hid = 0;
         hf(&hid, h.grip[0], h.grip[1], &h.flags);
         h.head_p = {p[0], p[1], p[2]};
+        for (int i = 0; i < 4; ++i) h.head_q[i] = o[i];
+        // the fly camera: keep the head of the moment it went on for everything but the picture
+        const bool fly = g_fly.load(std::memory_order_relaxed);
+        if (fly && !g_fly_was) { g_fly_head = h.head_p; for (int i = 0; i < 4; ++i) g_fly_q[i] = o[i]; }
+        g_fly_was = fly;
+        const float off[3] = {fly ? p[0] - g_fly_head.x : 0.0f, fly ? p[1] - g_fly_head.y : 0.0f, fly ? p[2] - g_fly_head.z : 0.0f};
+        for (int i = 0; i < 3; ++i) { uint32_t b; std::memcpy(&b, &off[i], 4); slot.fly_bits[i].store(b, std::memory_order_relaxed); }
+        if (fly) { h.head_p = g_fly_head; for (int i = 0; i < 4; ++i) h.head_q[i] = g_fly_q[i]; }
         std::lock_guard<std::mutex> lock(g_hands_mu);
         h.serial = g_hands.serial + 1;
         g_hands = h;
@@ -143,6 +156,16 @@ bool HeadForPair(uint32_t pair, Quat* q, Vec3* offset_m) {
 }
 
 float UnitsPerMetre() { return Get().units_per_m; }
+
+void SetFly(bool on) { g_fly.store(on, std::memory_order_relaxed); }
+bool FlyNow() { return g_fly.load(std::memory_order_relaxed); }
+Vec3 FlyOffset(uint32_t pair) {
+  PairHead& slot = g_pairs[pair % kPairRing];
+  if (!FlyNow() || slot.pair.load(std::memory_order_acquire) != pair) return {0, 0, 0};
+  float v[3];
+  for (int i = 0; i < 3; ++i) { const uint32_t b = slot.fly_bits[i].load(std::memory_order_relaxed); std::memcpy(&v[i], &b, 4); }
+  return {v[0], v[1], v[2]};
+}
 
 bool LastHands(HandSample* out) {
   std::lock_guard<std::mutex> lock(g_hands_mu);

@@ -20,6 +20,11 @@ set(CONDEMNED2RECOMP_SOURCES
     src/vr_xr_pad.cpp
     src/vr_menu_quit.cpp
     src/vr_hand_ik.cpp
+    src/vr_hud.cpp
+    src/vr_evp_link.cpp
+    src/vr_wheel.cpp
+    src/vr_wheel_logic.cpp
+    src/vr_wheel_draw.cpp
     src/bridge/bridge.c
 )
 

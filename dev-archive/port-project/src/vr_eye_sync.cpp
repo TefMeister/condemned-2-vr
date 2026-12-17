@@ -273,7 +273,10 @@ void ReportSync() {
 
 // Asked by SDK patch 08 (IssueSwap) once per swap, numbered from 0. 0 left, 1 right, -1 no eye,
 // -2 switched off (old parity rule), -3 not in the table, -4 repeat the last pair (08c).
+namespace c2hud { void OnSwap(); }   // vr_hud.cpp (2026-12-17): a swap closes a frame for the HUD panel
+
 extern "C" __declspec(dllexport) int dk_sbs_swap_eye(uint64_t swap_index, uint32_t* serial_out) {
+  c2hud::OnSwap();
   if (!Get().on) return -2;
   const SwapSlot& slot = g_slots[swap_index % kSwapSlots];
   const uint64_t tag = slot.tag.load(std::memory_order_acquire);

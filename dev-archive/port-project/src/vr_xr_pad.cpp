@@ -31,6 +31,8 @@
 #include <cstring>
 #include <memory>
 
+namespace c2wheel { uint32_t NotePad(uint32_t b); }   // vr_wheel.cpp
+
 namespace {
 
 using rex::X_RESULT;
@@ -115,6 +117,7 @@ class XrPadDriver final : public rex::input::InputDriver {
     if (xr == nullptr || !xr(&b, ax)) return X_ERROR_SUCCESS;   // no headset session: a pad at rest
     const auto trig = [](float v) { return static_cast<uint8_t>(v <= 0 ? 0 : v >= 1 ? 255 : v * 255.0f + 0.5f); };
     const auto axis = [](float v) { return static_cast<int16_t>(v <= -1 ? -32768 : v >= 1 ? 32767 : v * 32767.0f); };
+    b = c2wheel::NotePad(b);   // 2026-12-17 (C2-006): B held = the weapon wheel; a short B is handed on as before
     out->gamepad.buttons = static_cast<uint16_t>(Remap(b));
     out->gamepad.left_trigger = trig(ax[0]);
     out->gamepad.right_trigger = trig(ax[1]);
