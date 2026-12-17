@@ -124,3 +124,11 @@ ashes and hard reset where it is in reverse"*. So b005 had the two-handed rule b
   gun than the controller; the "on its controller" counter stands still while held and climbs again after
   `[verified-live 2026-12-17, by the counters]`.
 - Installed as b006. The save still untouched.
+
+## b007: the kick by swinging both controllers down `[ID C2-010]`
+
+Tefa, asked where the kick goes now: *"swing both controllers down with force at the same time"*. `vr_kick_logic.h`
+(pure, `tests/kick` 8 of 8): both controllers moving down faster than 2 m/s, within 120 ms of each other, = the pad's
+right stick click for 120 ms; 0.7 s before the next; one hand alone never kicks. Bridge `kick.on`, `kick.speed`,
+`kick.together_ms`, `kick.count`. Simulator `[verified-live 2026-12-17, n=3]`: the right hand alone swung 0.5 m in
+0.15 s = no kick; both = kick 1, 2, 3, the leg seen kicking out. Installed as b007.

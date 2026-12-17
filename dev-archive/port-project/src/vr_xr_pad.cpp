@@ -33,6 +33,49 @@
 
 namespace c2wheel { uint32_t NotePad(uint32_t b); }   // vr_wheel.cpp
 
+// 2026-12-17 (C2-010), Tefa: "swing both controllers down with force at the same time" = the kick (the pad's right
+// stick click, which no Quest button sends since the click runs). vr_kick_logic.h; tests/kick.
+#include "vr_head_pose.h"
+#include "vr_kick_logic.h"
+extern "C" {
+#include "bridge/bridge.h"
+}
+#include <atomic>
+#include <mutex>
+namespace {
+std::mutex g_kick_mu;
+c2kick::Detector g_kick;
+c2kick::Settings g_kick_set;
+int32_t g_kick_on = 1;
+uint32_t g_kick_serial = 0, g_kicks_shown = 0;
+bool KickNow() {   // pad thread
+  static std::atomic<bool> reg{false};
+  if (!reg.exchange(true)) {
+    if (const char* e = std::getenv("C2_KICK_SWING")) g_kick_on = e[0] == '1' ? 1 : 0;
+    bridge_var("kick.on", BRIDGE_I32, &g_kick_on, 1, "1 = both controllers swung down hard together = the kick (C2-010)");
+    bridge_var("kick.speed", BRIDGE_F32, &g_kick_set.down_mps, 1, "each hand's downward speed for a kick, m/s");
+    bridge_var("kick.together_ms", BRIDGE_I32, &g_kick_set.pair_ms, 1, "the two hands this close in time, ms");
+    bridge_var("kick.count", BRIDGE_U32, &g_kicks_shown, 0, "kicks sent");
+  }
+  if (g_kick_on != 1) return false;
+  std::lock_guard<std::mutex> lock(g_kick_mu);
+  const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+  c2vr::HandSample h;
+  bool down;
+  if (c2vr::LastHands(&h) && h.serial != g_kick_serial) {
+    g_kick_serial = h.serial;
+    down = g_kick.Step(h.grip[0][1], (h.flags & 0x02u) != 0u, h.grip[1][1], (h.flags & 0x20u) != 0u, now, g_kick_set);
+  } else {
+    down = g_kick.Kicking(now, g_kick_set);
+  }
+  if (g_kick.kicks() != g_kicks_shown) {
+    g_kicks_shown = g_kick.kicks();
+    REXLOG_INFO("[C2XR] kick {} by the two-hand swing", g_kicks_shown);
+  }
+  return down;
+}
+}  // namespace
+
 namespace {
 
 using rex::X_RESULT;
@@ -46,6 +89,7 @@ constexpr float kStickDead = 0.15f;      // a stick this far from the middle is 
 constexpr uint32_t kA = 0x1000, kB = 0x2000, kX = 0x4000, kY = 0x8000, kMenu = 0x0010;
 constexpr uint32_t kStart = 0x0010, kBack = 0x0020, kLB = 0x0100, kRB = 0x0200;
 constexpr uint32_t kRStickClick = 0x0080;   // the raw right stick click
+constexpr uint32_t kRStickClickOut = 0x0080; // the pad's right stick click = the game's kick
 constexpr int kMenuHoldMs = 600;         // held this long = START; let go sooner = one tap of BACK
 constexpr int kMenuTapReads = 6;         // how many pad reads the BACK tap is held for
 
@@ -127,7 +171,7 @@ class XrPadDriver final : public rex::input::InputDriver {
     const auto trig = [](float v) { return static_cast<uint8_t>(v <= 0 ? 0 : v >= 1 ? 255 : v * 255.0f + 0.5f); };
     const auto axis = [](float v) { return static_cast<int16_t>(v <= -1 ? -32768 : v >= 1 ? 32767 : v * 32767.0f); };
     b = c2wheel::NotePad(b);   // 2026-12-17 (C2-006): B held = the weapon wheel; a short B is handed on as before
-    out->gamepad.buttons = static_cast<uint16_t>(Remap(b));
+    out->gamepad.buttons = static_cast<uint16_t>(Remap(b) | (KickNow() ? kRStickClickOut : 0u));
     out->gamepad.left_trigger = trig(ax[0]);
     out->gamepad.right_trigger = trig(ax[1]);
     if (std::fabs(ax[2]) > kStickDead || std::fabs(ax[3]) > kStickDead) {
