@@ -105,12 +105,13 @@ int32_t g_rot = 0;                  // 1 = the controller's rotation goes to the
 float g_scale = 1.0f;               // on top of the world units per metre
 uint32_t g_ours[2] = {0, 0};        // left, right chain addresses (0 = not set up)
 // 2026-12-17 (C2-005, two-handed guns): a long gun's own animation key "IK ON LeftArm Weapon IK_Attach" wants the
-// left arm on the gun's grip point. Then our LeftArm slot is handed to the game (g_game_left = that chain): the left
-// hand rides on the gun the right controller holds. LG (the left grip) held = the left hand lets go and follows its
-// controller again (Ashes / Hard Reset hand rules). hands.two = 0 keeps the old way (the left hand always ours).
+// left arm on the gun's grip point. Then our LeftArm slot is handed to the game (g_game_left = that chain).
+// Tefa 2026-12-17: "this gun needs LG to grip the gun" ("it's only ashes and hard reset where it is in reverse"): the
+// left hand follows its controller, and only WHILE LG (the left grip) is held does it ride on the gun's grip point.
+// hands.two = 0 keeps the old way (the left hand always on its controller, the game never gets the arm).
 uint32_t g_game_left = 0;
 int32_t g_two = 1;
-uint32_t g_two_keys = 0, g_lg_frees = 0;
+uint32_t g_two_keys = 0, g_lg_frees = 0;   // g_lg_frees: solves with the left hand on its controller (LG not held)
 uint32_t g_setups = 0, g_fed[2] = {0, 0}, g_unfed[2] = {0, 0};
 struct Cam { float p[3] = {}; c2vr::Quat q{0, 0, 0, 1}; uint32_t serial = 0; };
 std::mutex g_cam_mu;
@@ -343,10 +344,10 @@ void StartBridge() {
   if (!EnvOn("C2_BRIDGE", false)) return;
   bridge_set_api("d3d12 (ReXGlue xenos, Xbox 360 recompilation)");
   bridge_allow_mem(1);
-  bridge_var("hands.two", BRIDGE_I32, &g_two, 1, "1 = a two-handed gun's own grip key takes the left hand onto the gun (LG held lets go); 0 = left hand always on its controller");
+  bridge_var("hands.two", BRIDGE_I32, &g_two, 1, "1 = with a two-handed gun out, LG held puts the left hand on the gun's own grip point; 0 = left hand always on its controller");
   bridge_var("hands.two_keys", BRIDGE_U32, &g_two_keys, 0, "times the left arm was handed to a gun's grip");
   bridge_var("hands.game_left", BRIDGE_U32, &g_game_left, 0, "the left chain the game holds on a gun now (0 = none)");
-  bridge_var("hands.lg_frees", BRIDGE_U32, &g_lg_frees, 0, "solves where LG held the left hand on its controller");
+  bridge_var("hands.lg_frees", BRIDGE_U32, &g_lg_frees, 0, "solves with a two-handed gun out and LG NOT held (the left hand on its controller)");
   bridge_var("ik.force", BRIDGE_I32, &g_force, 1, "1 = every solved IK chain reaches for ik.tx / ik.ty / ik.tz (world units)");
   bridge_var("ik.tx", BRIDGE_F32, &g_target[0], 1, "forced IK target, world x");
   bridge_var("ik.ty", BRIDGE_F32, &g_target[1], 1, "forced IK target, world y");
@@ -526,8 +527,8 @@ REX_HOOK_RAW(sub_82396130) {
   const uint32_t obj = REX_LOAD_U32(chain + kChTargetObj);
   const int mine = OursIndex(chain);
   bool force = g_force != 0 && (g_only == 0 || static_cast<uint32_t>(g_only) == chain);
-  // C2-005: the game's two-handed left arm, and LG held = the left hand back on its controller
-  if (!force && chain == g_game_left && g_game_left != 0 && (C2RawButtons() & kLeftGrip) != 0u) {
+  // C2-005: the game's two-handed left arm: on the gun only while LG is held, else on its controller
+  if (!force && chain == g_game_left && g_game_left != 0 && (C2RawButtons() & kLeftGrip) == 0u) {
     float p[3];
     c2vr::Quat q;
     if (HandTarget(0, p, &q)) {

@@ -45,6 +45,7 @@ constexpr float kStickMax = 32767.0f;
 constexpr float kStickDead = 0.15f;      // a stick this far from the middle is handed over
 constexpr uint32_t kA = 0x1000, kB = 0x2000, kX = 0x4000, kY = 0x8000, kMenu = 0x0010;
 constexpr uint32_t kStart = 0x0010, kBack = 0x0020, kLB = 0x0100, kRB = 0x0200;
+constexpr uint32_t kRStickClick = 0x0080;   // the raw right stick click
 constexpr int kMenuHoldMs = 600;         // held this long = START; let go sooner = one tap of BACK
 constexpr int kMenuTapReads = 6;         // how many pad reads the BACK tap is held for
 
@@ -68,10 +69,18 @@ XrButtonsFn XrButtons() {
 uint32_t Remap(uint32_t b) {
   static const bool swap_bx = EnvOn("C2_XR_SWAP_BX", true);
   static const bool rgrip_rb = EnvOn("C2_XR_RGRIP_RB", false);
+  // 2026-12-17, Tefa: "the right stick click runs, LG lets go". The right stick's click is the game's run (pad LB); the
+  // left grip no longer runs: it only lets the left hand go of a two-handed gun (vr_hand_ik.cpp). The game's kick (pad
+  // right stick click) has no Quest button now. C2_XR_RUN_RS=0 gives back the old map (left grip runs, click kicks).
+  static const bool run_rs = EnvOn("C2_XR_RUN_RS", true);
   static std::chrono::steady_clock::time_point menu_since;
   static bool menu_was = false, start_sent = false;
   static int back_reads = 0;
   uint32_t out = b & ~(kA | kB | kX | kY | kMenu | kRB);
+  if (run_rs) {
+    out &= ~(kLB | kRStickClick);
+    if (b & kRStickClick) out |= kLB;
+  }
   if (b & kA) out |= kA;
   if (b & kY) out |= kY;
   if (b & kB) out |= swap_bx ? kX : kB;

@@ -109,3 +109,18 @@ written (checkpoint still dated 2026-10-25; every run left by "Quit to Main Menu
 `build-scripts/c2_to_play.py` (launch to play with pretend controllers, no focus taken), `c2_vb_press.py` (one
 controller press), `home_stale_pch.bat` (from The Darkness: the compiler had changed, every file failed), the bridge's
 `hudd.seq`, `give`, `gcmd`, `spawn`, `world`.
+
+## b006, the same evening: Tefa's answers on the controls
+
+Tefa: *"the right stick click runs, LG lets go"*, then *"ah o sorry this gun needs LG to grip the gun"* and *"it's only
+ashes and hard reset where it is in reverse"*. So b005 had the two-handed rule backwards for this game.
+
+- **The right stick click = run** (the pad's LB); the left grip no longer runs. The game's kick (the pad's right stick
+  click) has no Quest button now. `C2_XR_RUN_RS=0` gives back the old map. Simulator, 1.2 s on the stick each
+  `[verified-live 2026-12-17, n=1 each]`: plain 276 units, right stick click held 498 (it also turned the walk forward:
+  the game runs only forward), left grip held 281.
+- **LG held = the left hand on the gun's own grip point** (`IK_Attach`); let go = the left hand on its controller.
+  Shotgun, LG held: the left chain's target object is the gun and its target sits about 30 units further along the
+  gun than the controller; the "on its controller" counter stands still while held and climbs again after
+  `[verified-live 2026-12-17, by the counters]`.
+- Installed as b006. The save still untouched.
