@@ -31,7 +31,7 @@ using the project's own baseline produces a binary that runs correctly on a 2012
 **Intel Core i7-3770S** (Ivy Bridge). Details and measurements are in
 [`patches/UPSTREAM-REPORT.md`](patches/UPSTREAM-REPORT.md).
 
-**VR work is under way (updated 2026-11-14).** The renderer is **D3D12**, and because the whole program
+**VR work is under way (updated 2026-12-23).** The renderer is **D3D12**, and because the whole program
 is rebuilt from readable source, stereo rendering is added at the source level rather than injected
 from outside. We found where the game sets its camera and split it into two viewpoints, with the blur
 and screen effects switched off for VR.
@@ -40,9 +40,14 @@ and screen effects switched off for VR.
   headset's own eye spread; the first real headset run played like a VR game held with a gamepad.
 - **Motion controllers (2026-11-12, builds 2 to 4):** the Quest controllers work as the gamepad (menus,
   walking, flashlight), the main menu has a Quit line where Multiplayer was, and the hands follow the
-  controllers through the game's own arm movement. These were checked on a simulated headset and have
-  not been worn yet.
-- **Next:** real swings for the melee weapons.
+  controllers through the game's own arm movement.
+- **Weapons and HUD (2026-12-17, builds 5 to 7):** the HUD sits on a fixed panel in front of your eyes, a weapon wheel
+  opens while B is held, a long gun's own left-hand grip works while the left grip is held, the right stick click runs,
+  and swinging both controllers down kicks. Our helper window, Enhanced VR Presence, reaches the game too.
+- Builds 2 to 7 were checked on a pretend headset and have not been worn yet. The download on the
+  [Releases page](https://github.com/TefMeister/condemned-2-vr/releases) is older: the first VR test build (0.1.0,
+  2026-10-25).
+- **Next:** guns that turn exactly with your hand, then the melee weapons.
 
 ## What this is not
 
