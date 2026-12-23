@@ -12,6 +12,12 @@ than emulated. All the hard work there belongs to those projects — see [Credit
 This repository holds our own work around that: what we had to fix to build it, what we
 learned about the renderer, and the VR effort built on top.
 
+## Where it stands
+
+<!-- where it stands: copied by Lanes from the front page's row; change the row, not this line -->
+**Newest (2026-12-17):** Build 7: the HUD sits on a fixed panel in front of your eyes, weapons come by command and from a weapon wheel (hold B), a long gun's own left-hand grip works while LG is held, the right stick click runs, and swinging both controllers down kicks; the Enhanced VR Presence window reaches the game. Pretend headset only, not yet worn.
+<!-- /where it stands -->
+
 ## What is here
 
 | Folder | What it holds |
